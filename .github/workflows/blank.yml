@@ -1,36 +1,66 @@
-# This is a basic workflow to help you get started with Actions
+name: Build iOS (IPA nesemnat)
 
-name: CI
-
-# Controls when the workflow will run
-on:
-  # Triggers the workflow on push or pull request events but only for the "main" branch
-  push:
-    branches: [ "main" ]
-  pull_request:
-    branches: [ "main" ]
-
-  # Allows you to run this workflow manually from the Actions tab
+"on":
   workflow_dispatch:
 
-# A workflow run is made up of one or more jobs that can run sequentially or in parallel
 jobs:
-  # This workflow contains a single job called "build"
   build:
-    # The type of runner that the job will run on
-    runs-on: ubuntu-latest
-
-    # Steps represent a sequence of tasks that will be executed as part of the job
+    runs-on: macos-latest
+    timeout-minutes: 30
     steps:
-      # Checks-out your repository under $GITHUB_WORKSPACE, so your job can access it
       - uses: actions/checkout@v4
 
-      # Runs a single command using the runners shell
-      - name: Run a one-line script
-        run: echo Hello, world!
-
-      # Runs a set of commands using the runners shell
-      - name: Run a multi-line script
+      - name: Dezarhiveaza proiectul din zip
         run: |
-          echo Add other actions to build,
-          echo test, and deploy your project.
+          unzip -o ProfitPeCursa-iOS.zip
+          ls -la
+          ls -la profit-pe-cursa-ios
+
+      - name: Teste logice rapide
+        working-directory: profit-pe-cursa-ios
+        run: python3 tools/validate_logic.py
+
+      - name: Instaleaza XcodeGen
+        run: brew install xcodegen
+
+      - name: Genereaza proiectul Xcode
+        working-directory: profit-pe-cursa-ios
+        run: |
+          xcodegen generate
+          xcodebuild -project ProfitPeCursa.xcodeproj -list
+
+      - name: Compileaza Release fara semnare
+        working-directory: profit-pe-cursa-ios
+        run: |
+          xcodebuild \
+            -project ProfitPeCursa.xcodeproj \
+            -scheme ProfitPeCursa \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Impacheteaza IPA
+        working-directory: profit-pe-cursa-ios
+        run: |
+          set -euo pipefail
+          APP_PATH="build/Build/Products/Release-iphoneos/ProfitPeCursa.app"
+          test -d "$APP_PATH"
+          ls -la "$APP_PATH"
+          ls -la "$APP_PATH/PlugIns" || true
+          rm -rf Payload ProfitPeCursa-unsigned.ipa
+          mkdir Payload
+          cp -R "$APP_PATH" Payload/
+          zip -r ProfitPeCursa-unsigned.ipa Payload > /dev/null
+          ls -lh ProfitPeCursa-unsigned.ipa
+
+      - name: Urca IPA ca artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ProfitPeCursa-unsigned-ipa
+          path: profit-pe-cursa-ios/ProfitPeCursa-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 30
